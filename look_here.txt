@@ -1,0 +1,6 @@
+관현악의 이해와 감상이라는 일반교양에서 관현악에서 영감받은걸 자기 전공과 관련지어서 발표하라고 하길레 어거지로 만든 프로젝트입니다
+
+https://github.com/byongshintv/changsub-normalization-sorting-algorithm
+
+
+더 좋은 코드는 여기에...

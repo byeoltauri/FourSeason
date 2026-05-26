@@ -1,7 +1,43 @@
+// frameDuration: 한 프레임당 주어진 시간 (음악이 너무 빠르다 싶으면 수치 증가시킬것)
+// slow N, fast N: 데이터 슬라이스 수, slowN은 정렬이 빠르니 진행속도를 느리게 하라 fastN는 정렬이 느리니 진행속도를 빠르게 하라
+// slowInterval, fastInterval: 스왑까지 기다려주는 시간
 
-// canvas 크기 초기화
+// frameDuration: 33
+// slow Interval: 12
+// fast Interval: 6
+
+// slow N: 128
+// fast N: 64
+
+
+// 외부 MP3 음원 로드를 위해 전역(window) 범위로 변환하여 선언
+window.audioContext = null;
+window.audioBuffer = null;
+const AUDIO_URL = "./sort.mp3"; // mp3 파일명
+
+// 브라우저 오디오 엔진 초기화 및 MP3 디코딩 함수
+async function loadCustomAudio() {
+    if (window.audioBuffer) return; 
+
+    window.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+
+    try {
+        const response = await fetch(AUDIO_URL);
+        const arrayBuffer = await response.arrayBuffer();
+        // window 객체에 정확하게 디코딩된 오디오 데이터 저장
+        window.audioBuffer = await window.audioContext.decodeAudioData(arrayBuffer);
+        console.log("MP3 음원 슬라이싱 준비 완료!");
+    } catch (error) {
+        console.error("오디오를 불러오는 중 에러 발생:", error);
+    }
+}
+
+// canvas 크기 초기화 및 정렬 실행 메인 함수
 async function execute(){
     const canvas = document.getElementById('canvas');
+
+    // 정렬과 화면 구성을 시작하기 전에 오디오 파일부터 완전히 로드합니다.
+    await loadCustomAudio();
 
     canvas.width = innerWidth;
     canvas.height = innerHeight;
@@ -9,7 +45,7 @@ async function execute(){
 
     const img = 'https://i.imgur.com/Y31jrM1.jpeg';
     const image = new Image();
-    image.src = img;
+    image.src = "./test.png"; // 이미지 파일명
 
     const frameDuration = document.querySelector("#frameDuration").value * 1
     const slowInterval = document.querySelector("#slowInterval").value * 1
@@ -49,11 +85,18 @@ async function execute(){
         const sortedArray = await animateSort({
             yieldCompare: true, image, ctx, arr: shuffledArray, interval, frameDuration, generator: sortGen,
         });
-        await animateSort({
-            yieldCompare: true, image, ctx, arr: sortedArray, interval:fastInterval, frameDuration, generator: accentGenerator,
-        });
-        await asleep(2000);
+        const accentInterval = window.audioBuffer ? (window.audioBuffer.duration * 1000) / n : fastInterval;
 
+    await animateSort({
+        yieldCompare: true, 
+        image, 
+        ctx, 
+        arr: sortedArray, 
+        interval: accentInterval,      
+        frameDuration: accentInterval, 
+        generator: accentGenerator,
+    });
+        await asleep(2000);
     }
 
     console.log('done');
@@ -149,9 +192,8 @@ async function animateSort({ image, ctx, arr, interval, frameDuration, generator
             let { array, colored, soundIndexes } = colorAndSoundQueue.shift();
             combinedArray = array;
             combinedColored.push(...colored);
-            if(i === 0){
-                soundIndexes.forEach(index => combinedSoundIndexes.add(index));
-            }
+            
+            soundIndexes.forEach(index => combinedSoundIndexes.add(index));
         }
         
         rearrangeImage({ order: combinedArray, image, ctx, colored: combinedColored });
@@ -169,44 +211,35 @@ function asleep(ms) {
 }
 
 
-let currentOscillators = [];
-let audioCtx;
+let currentSources = []; 
+
 function playBeep({ duration, n, indexes, type = 'sine' }) {
-    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); 
-  // 이전에 실행 중인 모든 oscillator를 정지
-  currentOscillators.forEach((oscillator) => oscillator.stop());
-  currentOscillators = []; // 배열 초기화
-  // indexes 배열을 순회하며 각 음을 재생
-  indexes.forEach((i) => {
-    const frequency = calculateFrequency(n, i);
+    if (!window.audioContext || !window.audioBuffer) return;
 
-    // OscillatorNode 생성
-    const oscillator = audioCtx.createOscillator();
-    oscillator.type = type; 
-    oscillator.frequency.setValueAtTime(frequency, audioCtx.currentTime);
+    if (currentSources.length > 30) {
+        const oldest = currentSources.shift();
+        try { oldest.stop(); } catch(e) {}
+    }
 
-    // GainNode 생성 (볼륨 조절)
-    const gainNode = audioCtx.createGain();
-    gainNode.gain.setValueAtTime(0.2, audioCtx.currentTime);
+    indexes.forEach((i) => {
+        const baseChunkSize = window.audioBuffer.duration / n;
+        const startTimeInAudio = i * baseChunkSize;
 
-    // 노드 연결: Oscillator -> Gain -> Destination
-    oscillator.connect(gainNode);
-    gainNode.connect(audioCtx.destination);
+        const playDuration = Math.max(baseChunkSize, (duration / 1000) * 1.8);
 
-    // 소리 재생 시작 및 정지 예약
-    oscillator.start();
-    oscillator.stop(audioCtx.currentTime + duration / 1000);
+        const bufferSource = window.audioContext.createBufferSource();
+        bufferSource.buffer = window.audioBuffer;
 
-    // 현재 oscillator를 배열에 추가
-    currentOscillators.push(oscillator);
-  });
-}
+        const gainNode = window.audioContext.createGain();
+        
+        gainNode.gain.setValueAtTime(1.0, window.audioContext.currentTime); // 볼륨
+        gainNode.gain.linearRampToValueAtTime(0.001, window.audioContext.currentTime + playDuration);
 
-function calculateFrequency(n, i) {
-    // 듣기좋은 주파수 범위: 20Hz ~ 20kHz
-    const minFrequency = 20;
-    const maxFrequency = 6000;
+        bufferSource.connect(gainNode);
+        gainNode.connect(window.audioContext.destination);
 
-    const frequency = minFrequency + (maxFrequency - minFrequency) * (i / n);
-    return frequency;
+        bufferSource.start(0, startTimeInAudio, playDuration);
+        
+        currentSources.push(bufferSource);
+    });
 }
